@@ -505,6 +505,11 @@ def main() -> None:
         hide_index=True,
     )
     with st.expander("Data sources", expanded=False):
+        st.caption(
+            "App loads committed `data/energy_spots.parquet` by default "
+            "(works on Streamlit Cloud without live FRED). "
+            "Refresh locally with `python refresh_market_data.py`, then push."
+        )
         for pid, stxt in status_map.items():
             st.write(f"**{pid}** — {stxt}")
 

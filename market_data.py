@@ -1,9 +1,15 @@
-"""Long-history daily spots for WTI, Brent, and Henry Hub (no API keys)."""
+"""Long-history daily spots for WTI, Brent, and Henry Hub.
+
+Default load path for the Streamlit app / Streamlit Cloud: bundled parquet under
+`data/energy_spots.parquet` (committed to QuantIfy-io). Live FRED/Yahoo is used
+only if the parquet is missing, or when refreshing via `refresh_market_data.py`.
+"""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from io import StringIO
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -13,7 +19,8 @@ HEADERS = {"User-Agent": "QuantIfyDemo/1.0", "Accept": "*/*"}
 TIMEOUT = 25
 # Pull the full FRED history (WTI from 1986, Brent from 1987, HH from 1997).
 HISTORY_START = pd.Timestamp("1986-01-01")
-
+DATA_DIR = Path(__file__).resolve().parent / "data"
+PARQUET_PATH = DATA_DIR / "energy_spots.parquet"
 
 @dataclass(frozen=True)
 class Product:
@@ -162,10 +169,69 @@ def fetch_product(product_id: str) -> tuple[pd.Series, str]:
     )
 
 
+def load_bundled_parquet(
+    product_ids: list[str] | None = None,
+) -> tuple[dict[str, pd.Series], dict[str, str]] | None:
+    """Load committed EIA/FRED history from `data/energy_spots.parquet`."""
+    if not PARQUET_PATH.is_file():
+        return None
+    ids = product_ids or list(PRODUCTS.keys())
+    df = pd.read_parquet(PARQUET_PATH)
+    if "date" in df.columns:
+        df = df.set_index("date")
+    df.index = pd.to_datetime(df.index).normalize()
+    df = df.sort_index()
+
+    series: dict[str, pd.Series] = {}
+    status: dict[str, str] = {}
+    for pid in ids:
+        if pid not in df.columns:
+            continue
+        s = df[pid].astype(float).replace([np.inf, -np.inf], np.nan).dropna()
+        s = s.loc[s.index >= HISTORY_START].rename(pid)
+        if s.empty:
+            continue
+        series[pid] = s
+        p = PRODUCTS[pid]
+        status[pid] = (
+            f"Bundled parquet ({p.source}): {s.index.min().date()} → {s.index.max().date()} "
+            f"({len(s):,} fixes) · {PARQUET_PATH.name}"
+        )
+    if not series:
+        return None
+    return series, status
+
+
+def save_series_parquet(
+    series_map: dict[str, pd.Series],
+    path: Path | None = None,
+) -> Path:
+    """Write wide date × product parquet for the QuantIfy-io deploy repo."""
+    path = path or PARQUET_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df = pd.DataFrame({pid: s for pid, s in series_map.items()}).sort_index()
+    df.index.name = "date"
+    df.to_parquet(path, engine="pyarrow", compression="snappy")
+    return path
+
+
 def fetch_all_products(
     product_ids: list[str] | None = None,
+    *,
+    prefer_parquet: bool = True,
 ) -> tuple[dict[str, pd.Series], dict[str, str]]:
+    """
+    Load WTI / Brent / HH history.
+
+    Default: bundled parquet (fast, works on Streamlit Cloud without network).
+    Set prefer_parquet=False to force live FRED / Yahoo.
+    """
     ids = product_ids or list(PRODUCTS.keys())
+    if prefer_parquet:
+        bundled = load_bundled_parquet(ids)
+        if bundled is not None:
+            return bundled
+
     series: dict[str, pd.Series] = {}
     status: dict[str, str] = {}
     errors: list[str] = []
