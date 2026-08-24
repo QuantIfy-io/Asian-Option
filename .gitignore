@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+.env
+.venv/
+.streamlit/secrets.toml
+linkedin-post.md
+*-cover.png
+IMG_*.PNG
+IMG_*.png
